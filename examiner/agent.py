@@ -37,6 +37,7 @@ from . import logic, prompts
 from .config import Settings, get_settings
 from .knowledge import CONTROL_SECTION, Hit, ManualSearch, build_search
 from .llm import BudgetExceeded, CallBudget, LLMError, ask_json, build_llm
+from .journal import SessionJournal, make_checkpointer
 from .memory import WeakTopicMemory
 from .schemas import (
     SCORE,
@@ -53,6 +54,7 @@ from .text import best_sentence, content_stems, looks_like_injection
 from .verifier import LLMQuestionVerifier, QuestionVerifier
 
 Status = Literal["running", "asking", "finished", "refused", "error"]
+Mode = Literal["train", "trial"]
 
 
 class ExamState(TypedDict, total=False):
@@ -74,6 +76,11 @@ class ExamState(TypedDict, total=False):
     last_grade: dict | None
     history: list[dict]
     llm_calls: int
+    tokens_in: int
+    tokens_out: int
+    # train — тренажёр (подсказки, уточнения, сначала прошлые ошибки);
+    # trial — «пробный допуск»: только контрольные вопросы в порядке методички, без подсказок до конца.
+    mode: Mode
     status: Status
     final_message: str
     stopped_early: bool
@@ -135,7 +142,15 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
         def decorator(fn):
             @wraps(fn)
             def wrapper(state: ExamState) -> dict:
-                run = Run(deps.llm, CallBudget(s.max_llm_calls, state.get("llm_calls", 0)))
+                run = Run(
+                    deps.llm,
+                    CallBudget(
+                        s.max_llm_calls,
+                        state.get("llm_calls", 0),
+                        state.get("tokens_in", 0),
+                        state.get("tokens_out", 0),
+                    ),
+                )
                 started = time.perf_counter()
                 try:
                     update = fn(state, run) or {}
@@ -151,6 +166,8 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
                     }
                     ok, error = False, str(exc)
                 update["llm_calls"] = run.budget.used
+                update["tokens_in"] = run.budget.tokens_in
+                update["tokens_out"] = run.budget.tokens_out
                 update["events"] = [
                     {
                         "node": name,
@@ -235,8 +252,9 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
             if src.work == work and not src.section.lower().startswith(CONTROL_SECTION)
         ][:3]
         generated: list[Question] = []
+        trial = state.get("mode") == "trial"
         need = max(2, s.max_questions - len(control))
-        if fragments:
+        if fragments and not (trial and control):  # пробный допуск: одинаковые вопросы «до» и «после»
             system, user = prompts.generate_from_manual(topic, fragments, need)
             batch = ask_json(run.llm, system, user, QuestionBatch, run.budget, trace=run.trace, step="generate_from_manual")
             pages = {f.page: f for f in fragments}
@@ -255,6 +273,13 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
                     )
                 )
         mistakes = [q for q in deps.memory.mistakes(state["user_id"]) if q.source and q.source.work == work]
+        if trial:
+            queue = logic.order_questions(control, generated, [], s.max_questions)[: s.max_questions]
+            notice = (
+                f"Пробный допуск по работе {work}: {len(queue)} вопросов подряд, "
+                "оценки и правильные ответы — в конце."
+            )
+            return {"queue": _dump(queue), "notice": notice}
         queue = logic.order_questions(control, generated, mistakes, s.max_questions)
         notice = f"Вопросы по методичке: работа {work}."
         if mistakes:
@@ -288,6 +313,8 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
                 "Уточните тему или назовите лабораторную работу.",
             }
         mistakes = [q for q in deps.memory.mistakes(state["user_id"]) if q.origin == "general" and q.topic == topic]
+        if state.get("mode") == "trial":
+            mistakes = []
         queue = logic.order_questions([], accepted, mistakes, s.max_questions)
         return {
             "queue": _dump(queue),
@@ -302,7 +329,11 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
         if state.get("stopped_early") or answered >= s.max_questions:
             return {"current": None}
         queue = [Question.model_validate(q) for q in state.get("queue", [])]
-        nxt = logic.pick_next(queue, history, set(state.get("asked_ids", [])))
+        asked = set(state.get("asked_ids", []))
+        if state.get("mode") == "trial":  # без подстройки под ошибки: порядок одинаковый «до» и «после»
+            nxt = next((q for q in queue if q.id not in asked), None)
+        else:
+            nxt = logic.pick_next(queue, history, asked)
         if nxt is None:
             return {"current": None}
         return {"current": nxt.model_dump(mode="json"), "asked_ids": [*state.get("asked_ids", []), nxt.id]}
@@ -391,6 +422,12 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
     def summarize(state: ExamState, run: Run) -> dict:
         history = [AnswerRecord.model_validate(r) for r in state.get("history", [])]
         text = logic.summary_text(state.get("topic", "?"), history, bool(state.get("stopped_early")))
+        if state.get("mode") == "trial":
+            text = "Пробный допуск. " + text
+            if history:
+                text += "\nРазбор ответов:\n" + "\n".join(
+                    f"• {r.question} — {r.verdict}. {r.explanation}" for r in history
+                )
         weak = deps.memory.weak_topics(state["user_id"])
         if weak:
             text += "\nСлабые темы по всем сессиям: " + ", ".join(w["topic"] for w in weak) + "."
@@ -445,6 +482,8 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
             return stop
         g = state.get("last_grade") or {}
         current = state.get("current") or {}
+        if state.get("mode") == "trial":
+            return "pick"  # на пробном допуске уточняющих вопросов нет
         if g.get("verdict") == "частично" and g.get("followup_question") and current.get("kind") != "followup":
             return "followup"
         return "pick"
@@ -496,27 +535,46 @@ _ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 class ExamTurn(BaseModel):
     status: Literal["question", "finished", "refused", "error"]
     message: str = ""
+    mode: Mode = "train"
     question: dict | None = None
     grade: dict | None = None
     notice: str = ""
     topic: str = ""
     score: float | None = None
     total: int | None = None
+    review: list[dict] = []  # разбор всех ответов в конце пробного допуска
     sources: list[dict] = []
     events: list[dict] = []
     llm_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_rub: float | None = None  # None — цена модели не задана в .env
 
 
 class SessionConflict(RuntimeError):
     """Попытка начать новую сессию в чате, где ещё ждут ответа на вопрос."""
 
 
+_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+
+
 class Examiner:
     RECURSION_LIMIT = 100  # гардрейл LangGraph: максимум шагов графа за один вызов
 
-    def __init__(self, deps: ExaminerDeps, checkpointer=None):
+    def __init__(self, deps: ExaminerDeps, checkpointer=None, journal: SessionJournal | None = None):
         self.deps = deps
         self.graph = build_graph(deps, checkpointer)
+        self.journal = journal
+
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None) -> "Examiner":
+        """Рабочая сборка: сессии в SQLite (переживают перезапуск), журнал для пилота."""
+        settings = settings or get_settings()
+        return cls(
+            ExaminerDeps.from_settings(settings),
+            checkpointer=make_checkpointer(settings.checkpoint_db),
+            journal=SessionJournal(settings.journal_db),
+        )
 
     @staticmethod
     def thread_id(user_id: str, chat_id: str) -> str:
@@ -531,14 +589,17 @@ class Examiner:
         snapshot = self.graph.get_state(self._config(user_id, chat_id))
         return any(t.interrupts for t in snapshot.tasks)
 
-    def start(self, user_id: str, chat_id: str, request: str) -> ExamTurn:
+    def start(self, user_id: str, chat_id: str, request: str, mode: Mode = "train") -> ExamTurn:
         config = self._config(user_id, chat_id)
+        if mode not in ("train", "trial"):
+            raise ValueError("mode: train или trial")
         if self.is_waiting(user_id, chat_id):
             raise SessionConflict("в этом чате уже идёт сессия: ответьте на вопрос или начните новый чат")
         initial: ExamState = {
             "user_id": user_id,
             "chat_id": chat_id,
             "request": request,
+            "mode": mode,
             "search_attempts": 0,
             "hits": [],
             "relevant": False,
@@ -551,24 +612,56 @@ class Examiner:
             "last_grade": None,
             "history": [],
             "llm_calls": 0,
+            "tokens_in": 0,
+            "tokens_out": 0,
             "status": "running",
             "final_message": "",
             "stopped_early": False,
             "events": [],
         }
-        return self._turn(self.graph.invoke(initial, config), config)
+        return self._run("start", user_id, initial, config)
 
     def answer(self, user_id: str, chat_id: str, answer: str) -> ExamTurn:
         config = self._config(user_id, chat_id)
         if not self.is_waiting(user_id, chat_id):
             raise SessionConflict("в этом чате нет вопроса, ожидающего ответа: начните сессию")
-        return self._turn(self.graph.invoke(Command(resume=answer), config), config)
+        return self._run("answer", user_id, Command(resume=answer), config)
+
+    def _run(self, kind: str, user_id: str, graph_input, config: dict) -> ExamTurn:
+        before = 0 if kind == "start" else self.graph.get_state(config).values.get("llm_calls", 0)
+        started = time.perf_counter()
+        turn = self._turn(self.graph.invoke(graph_input, config), config)
+        if self.journal is not None:
+            values = self.graph.get_state(config).values
+            question = turn.question or {}
+            self.journal.log_turn(
+                thread_id=config["configurable"]["thread_id"],
+                user_id=user_id,
+                kind=kind,
+                mode=turn.mode,
+                status=turn.status,
+                elapsed_s=time.perf_counter() - started,
+                llm_calls_turn=turn.llm_calls - before,
+                verdict=(values.get("history") or [{}])[-1].get("verdict") if kind == "answer" else None,
+                topic=turn.topic,
+                work=values.get("work"),
+                origin=question.get("origin", "manual" if values.get("relevant") else ""),
+                score=turn.score,
+                total=turn.total,
+                llm_calls=turn.llm_calls,
+                tokens_in=turn.tokens_in,
+                tokens_out=turn.tokens_out,
+            )
+        return turn
 
     def _turn(self, result: dict, config: dict) -> ExamTurn:
         state = self.graph.get_state(config).values
         history = [AnswerRecord.model_validate(r) for r in state.get("history", [])]
         score, total = logic.score_of(history)
+        mode = state.get("mode", "train")
+        tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)
         common = dict(
+            mode=mode,
             topic=state.get("topic", ""),
             notice=state.get("notice", ""),
             grade=state.get("last_grade"),
@@ -577,11 +670,19 @@ class Examiner:
             sources=[{k: h[k] for k in ("work", "title", "page", "section")} for h in state.get("hits", [])][:5],
             events=state.get("events", [])[-30:],
             llm_calls=state.get("llm_calls", 0),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_rub=self.deps.settings.cost_rub(tokens_in, tokens_out),
         )
         interrupts = result.get("__interrupt__") or []
         if interrupts:
-            payload = interrupts[0].value
+            payload = dict(interrupts[0].value)
+            if mode == "trial":  # пробный допуск: оценки и правильные ответы только в конце
+                common.update(grade=None, score=None, total=None)
+                payload["last_grade"] = None
             return ExamTurn(status="question", message=payload["question"], question=payload, **common)
         status = state.get("status", "error")
         status = status if status in ("finished", "refused", "error") else "error"
+        if mode == "trial":
+            common["review"] = [r.model_dump(mode="json") for r in history]
         return ExamTurn(status=status, message=state.get("final_message", ""), **common)

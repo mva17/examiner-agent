@@ -39,6 +39,13 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(_env(name, str(default)).replace(",", "."))
+    except ValueError:
+        return default
+
+
 def _path(name: str, default: str) -> Path:
     value = _env(name, default)
     if value == ":memory:":  # SQLite в памяти (для тестов и демо)
@@ -74,6 +81,13 @@ class Settings:
 
     memory_db: Path = field(default_factory=lambda: _path("MEMORY_DB", "var/memory.sqlite3"))
     feedback_log: Path = field(default_factory=lambda: _path("FEEDBACK_LOG", "var/feedback.jsonl"))
+    # Ход незаконченных сессий (checkpointer LangGraph): переживает перезапуск сервера.
+    checkpoint_db: Path = field(default_factory=lambda: _path("CHECKPOINT_DB", "var/sessions.sqlite3"))
+    # Журнал сессий для пилота: время, счёт, режим, вызовы и токены.
+    journal_db: Path = field(default_factory=lambda: _path("JOURNAL_DB", "var/journal.sqlite3"))
+    # Цена модели, руб. за 1 млн токенов (из тарифа провайдера). 0 — цена не задана, стоимость не считаем.
+    price_in_per_1m: float = field(default_factory=lambda: _env_float("PRICE_IN_RUB_PER_1M", 0.0))
+    price_out_per_1m: float = field(default_factory=lambda: _env_float("PRICE_OUT_RUB_PER_1M", 0.0))
 
     @property
     def is_fake(self) -> bool:
@@ -82,6 +96,11 @@ class Settings:
     @property
     def has_key(self) -> bool:
         return bool(self.api_key)
+
+    def cost_rub(self, tokens_in: int, tokens_out: int) -> float | None:
+        if not (self.price_in_per_1m or self.price_out_per_1m):
+            return None
+        return round((tokens_in * self.price_in_per_1m + tokens_out * self.price_out_per_1m) / 1e6, 4)
 
     @property
     def has_fallback(self) -> bool:

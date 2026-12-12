@@ -175,7 +175,12 @@ class ProviderChatModel:
     def invoke(self, messages: list[BaseMessage], *args, **kwargs) -> AIMessage:
         payload = [{"role": _ROLES.get(m.type, "user"), "content": str(m.content)} for m in messages]
         result = self.provider.chat(payload, temperature=self.temperature)
-        return AIMessage(content=getattr(result, "text", result) or "")
+        usage = {
+            "input_tokens": int(getattr(result, "prompt_tokens", 0) or 0),
+            "output_tokens": int(getattr(result, "completion_tokens", 0) or 0),
+        }
+        usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+        return AIMessage(content=getattr(result, "text", result) or "", usage_metadata=usage)
 
 
 def _shared_get_provider():  # pragma: no cover - есть только внутри общего репозитория
@@ -193,13 +198,13 @@ def build_team_examiner(settings: Settings | None = None, get_provider: Callable
     """
     settings = settings or get_settings()
     if settings.provider in ("mock", "fake"):
-        return Examiner(ExaminerDeps.from_settings(replace(settings, provider="fake")))
+        return Examiner.from_settings(replace(settings, provider="fake"))
     if settings.provider == "openai":  # отдельный ключ Экзаменатора в .env (LLM_API_KEY)
-        return Examiner(ExaminerDeps.from_settings(settings))
+        return Examiner.from_settings(settings)
     get_provider = get_provider or _shared_get_provider()
-    deps = ExaminerDeps.from_settings(replace(settings, provider="fake"))  # поиск и память; LLM ниже
-    deps.llm = ProviderChatModel(get_provider())
-    return Examiner(deps)
+    examiner = Examiner.from_settings(replace(settings, provider="fake"))  # поиск, память, журнал; LLM ниже
+    examiner.deps.llm = ProviderChatModel(get_provider())
+    return examiner
 
 
 # --- 3. Проверяющий -------------------------------------------------------

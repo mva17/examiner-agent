@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 import uuid
 
-from .agent import Examiner, ExaminerDeps, ExamTurn
+from .agent import Examiner, ExamTurn
 from .config import get_settings
 
 COLORS = {"верно": "\033[32m", "частично": "\033[33m", "неверно": "\033[31m"}
@@ -36,7 +36,7 @@ def main() -> None:
     settings = get_settings()
     mode = "демо-модель без ключа" if settings.is_fake else settings.model
     print(f"Экзаменатор (модель: {mode}). «стоп» — закончить.")
-    examiner = Examiner(ExaminerDeps.from_settings(settings))
+    examiner = Examiner.from_settings(settings)
     user_id, chat_id = "cli", uuid.uuid4().hex[:8]
     request = " ".join(sys.argv[1:]) or input("По какой теме проверить? > ")
     turn = examiner.start(user_id, chat_id, request)

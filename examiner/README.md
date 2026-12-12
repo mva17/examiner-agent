@@ -33,6 +33,7 @@ if examiner_is_waiting(state, self.context):
 
 ```
 langgraph>=1.0,<2
+langgraph-checkpoint-sqlite>=3,<4
 langchain-core>=1.0,<2
 langchain-openai>=1.0,<2
 pydantic>=2.7,<3

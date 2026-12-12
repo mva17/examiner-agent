@@ -37,6 +37,14 @@ class BudgetExceeded(LLMError):
 class CallBudget:
     limit: int
     used: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+    def add_usage(self, message: Any) -> None:
+        """Токены из ответа LangChain (usage_metadata); у демо-модели их нет — остаются 0."""
+        usage = getattr(message, "usage_metadata", None) or {}
+        self.tokens_in += int(usage.get("input_tokens", 0) or 0)
+        self.tokens_out += int(usage.get("output_tokens", 0) or 0)
 
     def spend(self) -> None:
         if self.used >= self.limit:
@@ -140,7 +148,9 @@ def extract_json(text: str) -> Any:
 def _invoke(llm, messages: list[BaseMessage], budget: CallBudget) -> str:
     budget.spend()
     try:
-        return _content(llm.invoke(messages))
+        message = llm.invoke(messages)
+        budget.add_usage(message)
+        return _content(message)
     except BudgetExceeded:
         raise
     except Exception as exc:  # сеть, таймаут, 401, 429, 5xx ...

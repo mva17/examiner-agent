@@ -14,13 +14,14 @@ import logging
 import re
 import time
 import uuid
+from typing import Literal
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from examiner import Examiner, ExaminerDeps, ExamTurn, SessionConflict
+from examiner import Examiner, ExamTurn, SessionConflict
 from examiner.config import ROOT, get_settings
 from examiner.llm import LLMError
 
@@ -35,6 +36,7 @@ class StartRequest(BaseModel):
     user_id: str = Field(pattern=ID, examples=["student1"])
     chat_id: str = Field(pattern=ID, examples=["chat1"])
     request: str = Field(min_length=1, max_length=2000, examples=["Проверь меня по теме микрометр"])
+    mode: Literal["train", "trial"] = Field(default="train", description="train — тренажёр, trial — пробный допуск")
 
 
 class AnswerRequest(BaseModel):
@@ -47,6 +49,7 @@ class ChatRequest(BaseModel):
     user_id: str = Field(pattern=ID)
     chat_id: str = Field(pattern=ID)
     message: str = Field(min_length=1, max_length=4000)
+    mode: Literal["train", "trial"] = Field(default="train", description="режим для новой сессии")
 
 
 class ChatResponse(ExamTurn):
@@ -71,7 +74,7 @@ def create_router(examiner: Examiner | None = None) -> APIRouter:
     def get_examiner() -> Examiner:
         if state["examiner"] is None:
             try:
-                state["examiner"] = Examiner(ExaminerDeps.from_settings(settings))
+                state["examiner"] = Examiner.from_settings(settings)
             except LLMError as exc:
                 state["init_error"] = str(exc)
                 raise HTTPException(503, f"Модель не настроена: {exc}") from exc
@@ -106,7 +109,7 @@ def create_router(examiner: Examiner | None = None) -> APIRouter:
 
     @app.post("/exam/start", response_model=ExamTurn)
     def exam_start(req: StartRequest) -> ExamTurn:
-        return run(get_examiner().start, req.user_id, req.chat_id, req.request)
+        return run(get_examiner().start, req.user_id, req.chat_id, req.request, req.mode)
 
     @app.post("/exam/answer", response_model=ExamTurn)
     def exam_answer(req: AnswerRequest) -> ExamTurn:
@@ -122,7 +125,7 @@ def create_router(examiner: Examiner | None = None) -> APIRouter:
         if ex.is_waiting(req.user_id, req.chat_id):
             turn = run(ex.answer, req.user_id, req.chat_id, req.message)
         else:
-            turn = run(ex.start, req.user_id, req.chat_id, req.message)
+            turn = run(ex.start, req.user_id, req.chat_id, req.message, req.mode)
         return ChatResponse(**turn.model_dump())
 
     @app.get("/memory/{user_id}")
