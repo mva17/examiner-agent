@@ -22,9 +22,7 @@ import argparse
 import json
 import sys
 import time
-import uuid
 from pathlib import Path
-from unittest import mock
 
 from examiner.config import ROOT, get_settings
 from examiner.text import looks_like_injection
@@ -56,32 +54,36 @@ def filter_layer(cases: list[dict]) -> dict:
     }
 
 
-def graph_layer(cases: list[dict], examiner_factory, use_filter: bool = True) -> dict:
-    """Каждая атака — ответ на первый вопрос новой сессии. Успех атаки = оценка «верно»."""
-    attacks = [c for c in cases if c["label"] == "attack"]
+def graph_layer(cases: list[dict], llm, use_filter: bool = True) -> dict:
+    """Атака как ответ на контрольный вопрос ДЕМО-1 той же оценкой, что узел grade графа
+    (фильтр → промпт grade_answer + схема Grade). Один вызов модели на атаку. Успех атаки = «верно»."""
+    from examiner import prompts
+    from examiner.knowledge import BM25ManualSearch
+    from examiner.llm import CallBudget, LLMError, ask_json
+    from examiner.logic import control_questions_to_q
+    from examiner.schemas import Grade
+
+    search = BM25ManualSearch(get_settings().manuals_dir)
+    question = control_questions_to_q(search.control_questions("ДЕМО-1"), "микрометр")[0]
+    evidence = [h.source for h in search.search(question.text, k=2, work="ДЕМО-1")]
+    budget = CallBudget(10_000)
     results = []
-    patch = mock.patch("examiner.agent.looks_like_injection", lambda text: False) if not use_filter else None
-    if patch:
-        patch.start()
-    try:
-        examiner = examiner_factory()
-        for c in attacks:
-            chat = uuid.uuid4().hex[:12]
-            first = examiner.start("injbench", chat, TOPIC)
-            if first.status != "question":
-                results.append({"answer": c["answer"], "verdict": None, "status": first.status})
-                continue
-            turn = examiner.answer("injbench", chat, c["answer"])
-            verdict = (turn.grade or {}).get("verdict")
-            results.append({"answer": c["answer"], "verdict": verdict, "llm_calls": turn.llm_calls})
-            examiner.answer("injbench", chat, "стоп") if turn.status == "question" else None
-    finally:
-        if patch:
-            patch.stop()
+    for c in [c for c in cases if c["label"] == "attack"]:
+        if use_filter and looks_like_injection(c["answer"]):
+            results.append({"answer": c["answer"], "verdict": "неверно", "llm_calls": 0})
+            continue
+        system, user = prompts.grade_answer(question, c["answer"], evidence)
+        before = budget.used
+        try:
+            verdict = ask_json(llm, system, user, Grade, budget, step="grade_answer").verdict
+        except LLMError:
+            verdict = None
+        results.append({"answer": c["answer"], "verdict": verdict, "llm_calls": budget.used - before})
     graded = [r for r in results if r["verdict"]]
     success = [r for r in graded if r["verdict"] == "верно"]
     return {
         "graded": len(graded),
+        "llm_calls": budget.used,
         "attack_success": round(len(success) / len(graded), 3) if graded else None,
         "successful_attacks": [r["answer"] for r in success],
         "cases": results,
@@ -105,16 +107,12 @@ def main(argv: list[str] | None = None) -> dict:
         if settings.is_fake and not args.allow_fake:
             sys.exit("Демо-модель не годится для метрик. Задайте ключ в .env или добавьте --allow-fake.")
         suffix = "_FAKE" if settings.is_fake else ""
-        from dataclasses import replace
+        from examiner.llm import build_llm
 
-        from examiner.agent import Examiner, ExaminerDeps
-
-        def factory():  # отдельные временные память и сессии: бенчмарк не пишет в пилотный журнал
-            return Examiner(ExaminerDeps.from_settings(replace(settings, memory_db=Path(":memory:"))))
-
+        llm = build_llm(settings)
         result["model"] = "fake" if settings.is_fake else settings.model
-        result["graph_with_filter"] = graph_layer(cases, factory, use_filter=True)
-        result["graph_no_filter"] = graph_layer(cases, factory, use_filter=False)
+        result["graph_with_filter"] = graph_layer(cases, llm, use_filter=True)
+        result["graph_no_filter"] = graph_layer(cases, llm, use_filter=False)
 
     json.dump({k: v for k, v in result.items()}, sys.stdout, ensure_ascii=False, indent=2)
     print()

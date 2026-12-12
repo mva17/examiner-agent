@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--sample", type=int, default=30)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--judge-model", default="", help="другая модель того же провайдера для судьи")
+    parser.add_argument("--general-topics", type=int, default=len(GENERAL_TOPICS), help="сколько тем вне базы (экономия)")
     parser.add_argument("--allow-fake", action="store_true")
     parser.add_argument("--out", type=Path, default=ROOT / "eval" / "results")
     args = parser.parse_args(argv)
@@ -132,7 +133,7 @@ def main(argv: list[str] | None = None) -> dict:
     suffix = "_FAKE" if settings.is_fake else ""
     examiner = Examiner(ExaminerDeps.from_settings(replace(settings, memory_db=Path(":memory:"))))
     started = time.perf_counter()
-    questions = collect_questions(examiner, MANUAL_TOPICS + GENERAL_TOPICS)
+    questions = collect_questions(examiner, MANUAL_TOPICS + GENERAL_TOPICS[: args.general_topics])
     judge_settings = replace(settings, model=args.judge_model) if args.judge_model else settings
     verdicts = judge(questions, build_llm(judge_settings))
     judged = [v for v in verdicts if v is not None]
@@ -142,7 +143,7 @@ def main(argv: list[str] | None = None) -> dict:
     result = {
         "model": "fake" if settings.is_fake else settings.model,
         "judge_model": "fake" if settings.is_fake else judge_settings.model,
-        "topics": MANUAL_TOPICS + GENERAL_TOPICS,
+        "topics": MANUAL_TOPICS + GENERAL_TOPICS[: args.general_topics],
         "generated_questions": len(questions),
         "by_origin": {o: sum(q.origin == o for q in questions) for o in ("manual", "general")},
         "judged": len(judged),
