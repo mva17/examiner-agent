@@ -1,5 +1,32 @@
 # Как перенести Экзаменатора в командный репозиторий
 
+## Актуально на 12.12: подключение к Диспетчеру Павла (ветка `dispatcher`)
+
+В `src/app/orchestrator/graph.py` Павла агенты подключаются словарём `AGENTS`: функция `(state, context) -> dict`, сейчас там заглушка `"examiner": _not_connected("Экзаменатор")`. Для этого в Экзаменаторе есть модуль **`examiner/team.py`** (код коллег не импортирует, проверен тестами `tests/test_team.py`):
+
+```python
+# src/app/orchestrator/graph.py
+from app.agents.examiner.team import make_examiner_node
+AGENTS["examiner"] = make_examiner_node()          # вместо _not_connected("Экзаменатор")
+
+# src/app/orchestrator/dispatcher.py, в начале Dispatcher.route():
+from app.agents.examiner.team import examiner_is_waiting
+if examiner_is_waiting(state, self.context):
+    return self._pick("examiner", "rule: студент отвечает на вопрос допуска")
+```
+
+Зачем второе правило: Экзаменатор многоходовый. Без него ответ студента («0,01 мм») Диспетчер отправит Расчётчику.
+
+Что возвращает узел (поля как у `calculator_node`): `answer` (оценка прошлого ответа + следующий вопрос или итог), `refused`, `citations` («ДЕМО-1, с. 3»; для вопросов «не из методички» пусто), `payload["examiner"]` (полный ход: вопрос, оценка, источники, журнал узлов), `steps`, при ошибке модели — `error`.
+
+- **Сессия:** `thread_id = student_id:chat_id` (если в общем состоянии нет `chat_id` — `main`). Любой `student_id` допустим: не латинский заменяется хэшем, разные студенты не сливаются.
+- **Модель:** `LLM_PROVIDER=mock` → демо-модель Экзаменатора (mock Расчётчика не знает задач Экзаменатора); `openrouter` / `local` → общий клиент `get_provider()` через `ProviderChatModel` (один ключ на систему); `openai` → свой ключ `LLM_API_KEY`.
+- **Проверяющий Ибрагима:** `ExaminerDeps(verifier=TeamQuestionVerifier(validate_examiner))` — вопрос «не из методички» показывается только при `overall_status == "pass"`; `revise`, `needs_review` или падение проверки → вопрос не показывается.
+
+Готовый к загрузке набор файлов в структуре общего репозитория собирает `scripts/pack_for_team.sh` (папка `src/app/agents/examiner/` + `data/manuals_demo/` + `EXAMINER.md`). Загружает его владелец модуля сам, через ветку и PR.
+
+---
+
 Командный репозиторий: https://github.com/Kolomkik123/mephilaborant (сейчас там Расчётчик Ильи, коммит «расчетчик» от 6.11). Илья просил: «агентов загружайте потом туда, каждый свою часть».
 
 ## Что там сейчас (на 9.11)

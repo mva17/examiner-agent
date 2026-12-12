@@ -61,7 +61,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # по умолчанию LLM_PROVIDER=fake — работает без ключа
-python -m pytest              # 67 тестов, ключ не нужен
+python -m pytest              # 79 тестов, ключ не нужен
 ```
 
 **Windows (PowerShell)**
@@ -144,13 +144,14 @@ examiner/
   logic.py       порядок вопросов, выбор следующего с учётом ошибок, итог
   memory.py      долгая память слабых тем (SQLite, по user_id)
   verifier.py    точка подключения агента-Проверяющего
+  team.py        подключение к общей системе: узел Диспетчера, общий клиент LLM, Проверяющий
   fake_llm.py    демо-модель без ключа (для демо и тестов)
   text.py        токены, стемминг, фильтр инъекций
   cli.py         запуск в терминале
 api/main.py      FastAPI
 ui/app.py        чат Streamlit
 eval/            скачивание ruMMLU, бенчмарк, статистика отзывов, results/
-tests/           67 тестов с фейковой моделью
+tests/           79 тестов с фейковой моделью
 data/manuals/    ДЕМО-тексты (не методички МИФИ)
 docs/            архитектура, отчёт КП2, объяснение кода, интеграция, скриншоты
 ```
