@@ -85,14 +85,21 @@ def from_mera(client: httpx.Client) -> list[dict]:
     dataset = "MERA-evaluation/MERA"
     splits = [s["split"] for s in _get(client, "/splits", dataset=dataset)["splits"] if s["config"] == "rummlu"]
     items = []
-    for split in splits:
+    for split in sorted(splits, key=lambda x: x != "train"):  # train — с ответами, проверяем первым
+        first = _get(client, "/rows", dataset=dataset, config="rummlu", split=split, offset=0, length=20)
+        if not any(_answer_index(r["row"].get("outputs")) is not None for r in first.get("rows", [])):
+            print(f"  MERA rummlu/{split}: ответы скрыты (закрытый тест), пропускаем")
+            continue
         total = found = 0
-        for row in _rows(client, dataset, "rummlu", split):
-            total += 1
-            item = parse_mera(row)
-            if item:
-                found += 1
-                items.append(item | {"split": split})
+        try:
+            for row in _rows(client, dataset, "rummlu", split):
+                total += 1
+                item = parse_mera(row)
+                if item:
+                    found += 1
+                    items.append(item | {"split": split})
+        except httpx.HTTPError as exc:
+            print(f"  MERA rummlu/{split}: прервано ({exc}), оставляем скачанное")
         print(f"  MERA rummlu/{split}: строк {total}, физика с ответом {found}")
     return items
 
@@ -110,11 +117,11 @@ def from_mmlu_ru(client: httpx.Client) -> list[dict]:
     return items
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", choices=["auto", "mera", "mmlu_ru"], default="auto")
     parser.add_argument("--min", type=int, default=100, help="сколько вопросов нужно минимум (для auto)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     items: list[dict] = []
     with httpx.Client() as client:
@@ -126,7 +133,10 @@ def main() -> None:
                 print(f"  не удалось: {exc}")
         if args.source == "mmlu_ru" or (args.source == "auto" and len(items) < args.min):
             print(f"Вопросов с ответом из MERA: {len(items)} (< {args.min}), берём NLPCoreTeam/mmlu_ru:")
-            items += from_mmlu_ru(client)
+            try:
+                items += from_mmlu_ru(client)
+            except httpx.HTTPError as exc:  # datasets-server отдаёт не все датасеты (например, 501)
+                print(f"  не удалось: {exc}")
     if not items:
         sys.exit("Ничего не скачалось: проверьте интернет/VPN и имя датасета.")
 

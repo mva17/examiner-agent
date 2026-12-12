@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> Path:
         from . import download_rummlu
 
         with contextlib.suppress(SystemExit, Exception):
-            _quiet(download_rummlu.main)
+            _quiet(download_rummlu.main, [])
     if real_model and RUMMLU.exists():
         for mode, extra in (("Экзаменатор", []), ("Baseline «LLM без эталона»", ["--baseline"])):
             m = _quiet(run_grading_benchmark.main, ["--limit", str(args.limit), *extra])["metrics"]
