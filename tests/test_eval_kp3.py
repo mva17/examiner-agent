@@ -45,3 +45,31 @@ def test_pilot_stats_before_after_trial(tmp_path):
 def test_pilot_stats_empty_journal(tmp_path):
     result = pilot_stats.pilot_stats(SessionJournal(":memory:"), tmp_path / "none.jsonl")
     assert result["sessions"] == 0 and result["trial"]["pairs"] == 0 and result["finished_share"] is None
+
+
+def test_question_quality_csv_roundtrip(tmp_path):
+    import csv
+
+    from eval import question_quality as qq
+    from tests.fakes import make_examiner
+
+    ex = make_examiner()
+    questions = qq.collect_questions(ex, ["микрометр", "закон Кулона"])
+    assert questions and all(q.kind == "generated" for q in questions)
+    verdicts = qq.judge(questions, ex.deps.llm)
+    path = tmp_path / "q.csv"
+    chosen = qq.export_csv(path, questions, verdicts, n=3, seed=1)
+    assert len(chosen) == 3
+
+    with path.open(encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f, delimiter=";"))
+    for r, mark in zip(rows, ["1", "0", ""]):  # человек проверил два вопроса из трёх
+        r["human_ok"] = mark
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=qq.CSV_FIELDS, delimiter=";")
+        w.writeheader()
+        w.writerows(rows)
+
+    score = qq.score_csv(path)
+    assert score["human_marked"] == 2 and score["human_correct_share"] == 0.5
+    assert score["judge_human_agreement"] == 0.5  # демо-судья одобряет всё

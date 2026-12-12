@@ -129,6 +129,9 @@ class FakeExamLLM:
     def _verify_question(self, user: str) -> dict:
         return {"ok": True, "reason": "демо-проверка"}
 
+    def _judge_question(self, user: str) -> dict:
+        return {"ok": True, "reason": "демо-судья (не для метрик)"}
+
     def _grade_answer(self, user: str) -> dict:
         answer = (_between(user, "student_answer") or [""])[-1]
         question = (_between(user, "question") or [""])[0]
