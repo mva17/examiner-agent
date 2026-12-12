@@ -23,7 +23,7 @@ if examiner_is_waiting(state, self.context):
 - **Модель:** `LLM_PROVIDER=mock` → демо-модель Экзаменатора (mock Расчётчика не знает задач Экзаменатора); `openrouter` / `local` → общий клиент `get_provider()` через `ProviderChatModel` (один ключ на систему); `openai` → свой ключ `LLM_API_KEY`.
 - **Проверяющий Ибрагима:** `ExaminerDeps(verifier=TeamQuestionVerifier(validate_examiner))` — вопрос «не из методички» показывается только при `overall_status == "pass"`; `revise`, `needs_review` или падение проверки → вопрос не показывается.
 
-Готовый к загрузке набор файлов в структуре общего репозитория собирает `scripts/pack_for_team.sh` (папка `src/app/agents/examiner/` + `data/manuals_demo/` + `EXAMINER.md`). Загружает его владелец модуля сам, через ветку и PR.
+Готовый к загрузке набор файлов в структуре общего репозитория собирает `scripts/pack.sh` (папка `src/app/agents/examiner/` с `README.md` + `data/manuals_demo/`). Загружает его владелец модуля сам, через ветку и PR.
 
 ---
 
