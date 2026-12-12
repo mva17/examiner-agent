@@ -59,6 +59,13 @@ with st.sidebar:
     st.caption("Тренажёр допуска к лабораторным по физике. Команда 43, НИЯУ МИФИ.")
     user_id = st.text_input("Ваш id", value=st.session_state.get("user_id", "student1"), max_chars=64)
     st.session_state.user_id = user_id
+    mode_label = st.radio(
+        "Режим новой сессии",
+        ["Тренажёр", "Пробный допуск"],
+        help="Пробный допуск: контрольные вопросы подряд, без подсказок и уточнений, оценки — в конце. "
+        "Пройдите его до и после тренировки, чтобы увидеть прогресс.",
+    )
+    st.session_state.mode = "trial" if mode_label == "Пробный допуск" else "train"
     if st.button("🆕 Новая сессия", use_container_width=True):
         new_chat()
         st.rerun()
@@ -90,6 +97,12 @@ def render(turn: dict) -> None:
         title = "Уточнение" if q["kind"] == "followup" else f"Вопрос {q['number']} из {q['max_questions']}"
         badge = ":orange[не из методички]" if q["origin"] == "general" else f":blue[{q['label']}]"
         st.markdown(f"**{title}** {badge}\n\n{q['question']}")
+    elif turn["status"] == "finished" and turn.get("mode") == "trial" and turn.get("review"):
+        st.markdown(f"**Пробный допуск: {turn['score']:g} из {turn['total']}**")
+        for r in turn["review"]:
+            icon, color = VERDICT_STYLE.get(r["verdict"], ("•", "gray"))
+            page = f" · с. {r['page']}" if r.get("page") else ""
+            st.markdown(f"{icon} {r['question']}  \n:{color}[{r['verdict']}]{page} — {r['explanation']}")
     elif turn["status"] == "finished":
         st.markdown(turn["message"].replace("\n", "  \n"))
     elif turn["status"] == "refused":
@@ -131,12 +144,18 @@ if prompt := st.chat_input("Тема для проверки или ваш от�
         st.write(prompt)
     with st.chat_message("assistant"):
         with st.status("Экзаменатор работает…", expanded=False) as status:
-            turn = api("POST", "/chat", json={"user_id": user_id, "chat_id": st.session_state.chat_id, "message": prompt})
+            body = {"user_id": user_id, "chat_id": st.session_state.chat_id, "message": prompt, "mode": st.session_state.mode}
+            turn = api("POST", "/chat", json=body)
             if turn:
                 for e in turn.get("events", [])[-8:]:
                     mark = "✓" if e["ok"] else "✗"
                     st.write(f"{mark} {NODE_NAMES.get(e['node'], e['node'])} — {e['elapsed_s']} с")
-                status.update(label=f"Готово · вызовов модели: {turn['llm_calls']}", state="complete")
+                label = f"Готово · вызовов модели: {turn['llm_calls']}"
+                if turn.get("tokens_in") or turn.get("tokens_out"):
+                    label += f" · токенов: {turn['tokens_in'] + turn['tokens_out']}"
+                if turn.get("cost_rub") is not None:
+                    label += f" · {turn['cost_rub']:.2f} ₽"
+                status.update(label=label, state="complete")
             else:
                 status.update(label="Ошибка", state="error")
     if turn:
