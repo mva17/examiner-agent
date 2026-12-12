@@ -49,7 +49,7 @@ flowchart TD
     R --> E
 ```
 
-Подробнее: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · объяснение кода и вопросы к защите: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) · отчёт КП2: [docs/REPORT_KP2.md](docs/REPORT_KP2.md) · **отчёт КП3: [docs/REPORT_KP3.md](docs/REPORT_KP3.md)**.
+Подробнее: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · объяснение кода: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) · отчёт КП2: [docs/REPORT_KP2.md](docs/REPORT_KP2.md) · **отчёт КП3: [docs/REPORT_KP3.md](docs/REPORT_KP3.md)**.
 
 ## Быстрый старт
 
