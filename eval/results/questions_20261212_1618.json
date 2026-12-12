@@ -1,0 +1,21 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "judge_model": "gemini-3.5-flash-lite",
+  "topics": [
+    "микрометр",
+    "математический маятник",
+    "закон Кулона",
+    "закон Ома для участка цепи",
+    "удельная теплоёмкость"
+  ],
+  "generated_questions": 17,
+  "by_origin": {
+    "manual": 4,
+    "general": 13
+  },
+  "judged": 17,
+  "judge_ok_share": 1.0,
+  "judge_rejected": [],
+  "manual_check_csv": "eval/results/questions_20261212_1618.csv",
+  "elapsed_s": 235.5
+}
