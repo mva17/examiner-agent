@@ -73,7 +73,7 @@ def build_llm(settings: Settings | None = None):
             model=model,
             temperature=0,  # оценка и разбор должны быть воспроизводимыми
             timeout=settings.timeout_s,
-            max_retries=1,
+            max_retries=settings.max_retries,  # повтор с паузой при 429 / 5xx
         )
 
     primary = make(settings.base_url, settings.api_key, settings.model)
@@ -145,8 +145,21 @@ def extract_json(text: str) -> Any:
     raise ValueError("JSON-объект не закрыт")
 
 
+_last_call = [0.0]
+
+
+def _throttle() -> None:
+    """Пауза между вызовами модели (LLM_MIN_INTERVAL_S) — под лимит запросов в минуту."""
+    interval = get_settings().min_interval_s
+    wait = _last_call[0] + interval - time.monotonic()
+    if interval and wait > 0:
+        time.sleep(wait)
+    _last_call[0] = time.monotonic()
+
+
 def _invoke(llm, messages: list[BaseMessage], budget: CallBudget) -> str:
     budget.spend()
+    _throttle()
     try:
         message = llm.invoke(messages)
         budget.add_usage(message)

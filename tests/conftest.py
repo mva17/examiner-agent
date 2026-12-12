@@ -15,3 +15,5 @@ def _offline_env(monkeypatch, tmp_path):
     monkeypatch.setenv("PRICE_OUT_RUB_PER_1M", "0")
     monkeypatch.setenv("MAX_QUESTIONS", "5")
     monkeypatch.setenv("MAX_LLM_CALLS", "40")
+    monkeypatch.setenv("LLM_MIN_INTERVAL_S", "0")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "1")

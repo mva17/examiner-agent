@@ -68,6 +68,9 @@ class Settings:
     fallback_model: str = field(default_factory=lambda: _env("FALLBACK_MODEL"))
 
     timeout_s: int = field(default_factory=lambda: _env_int("LLM_TIMEOUT_S", 30))
+    # Бесплатные тарифы ограничивают запросы в минуту: пауза между вызовами и повторы при 429.
+    min_interval_s: float = field(default_factory=lambda: _env_float("LLM_MIN_INTERVAL_S", 0.0))
+    max_retries: int = field(default_factory=lambda: _env_int("LLM_MAX_RETRIES", 1))
     max_questions: int = field(default_factory=lambda: _env_int("MAX_QUESTIONS", 5))
     max_llm_calls: int = field(default_factory=lambda: _env_int("MAX_LLM_CALLS", 40))
     max_search_attempts: int = field(default_factory=lambda: _env_int("MAX_SEARCH_ATTEMPTS", 2))

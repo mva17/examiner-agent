@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> Path:
     parser = argparse.ArgumentParser(description="все метрики Экзаменатора")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--skip-model", action="store_true", help="не тратить вызовы модели")
+    parser.add_argument("--general-topics", type=int, default=3, help="тем вне базы в метрике вопросов")
     args = parser.parse_args(argv)
     settings = get_settings()
     real_model = not settings.is_fake and settings.has_key and not args.skip_model
@@ -99,7 +100,7 @@ def main(argv: list[str] | None = None) -> Path:
 
     print("4/6 качество вопросов…", file=sys.stderr)
     if real_model:
-        q = _quiet(question_quality.main, [])
+        q = _quiet(question_quality.main, ["--general-topics", str(args.general_topics)])
         rows.append(("Сгенерированные вопросы: корректны по LLM-судье", fmt(q["judge_ok_share"], True),
                      f"{q['judged']} вопросов; ручная проверка: {q['manual_check_csv']}"))
     else:
